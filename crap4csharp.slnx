@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="crap4csharp.tests/crap4csharp.tests.csproj" />
+  <Project Path="crap4csharp/crap4csharp.csproj" />
+</Solution>
