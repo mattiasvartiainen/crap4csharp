@@ -24,6 +24,10 @@ public class ApplicationTests
             Assert.Contains("--solution <file>", output.ToString());
             Assert.Contains("--baseline <file>", output.ToString());
             Assert.Contains("--update-baseline", output.ToString());
+            Assert.Contains("--top <count>", output.ToString());
+            Assert.Contains("--min-score <number>", output.ToString());
+            Assert.Contains("--sort <field>", output.ToString());
+            Assert.Contains("--relative-paths", output.ToString());
             Assert.Contains("--examples", output.ToString());
             Assert.Contains("--guide", output.ToString());
             Assert.DoesNotContain("Error:", error.ToString());

@@ -32,4 +32,12 @@ public class CrapCalculatorTests
         Assert.NotNull(result);
         Assert.Equal(expected.Value, result.Value, precision: 10);
     }
+
+    [Fact]
+    public void Calculate_ReturnsNoScoreWhenCoverageIsUnknown()
+    {
+        var result = CrapCalculator.Calculate(5, coverage: null);
+
+        Assert.Null(result);
+    }
 }

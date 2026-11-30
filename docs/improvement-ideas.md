@@ -4,103 +4,73 @@ This document collects possible improvements for `crap4csharp`. The priorities a
 
 The project should remain a standalone `.NET` command-line tool and should not become dependent on VS Code, Node.js, or an LSP server.
 
-## Priorities
+## Implemented Foundations
 
-### 2. Define the complexity contract
+### Complexity contract
 
-Document exactly what contributes to cyclomatic complexity. The current implementation uses a syntax-based count, while some reference analyzers use Roslyn control-flow graphs.
+`crap4csharp` uses a syntax-based cyclomatic-complexity count; it does not build
+a semantic model or control-flow graph. The counted constructs and their
+policies are documented in `docs/complexity.md` and covered by
+`crap4csharp.tests/ComplexityWalkerTests.cs`. For example,
+`a && b ? 1 : 0` has complexity `3` (base `1`, `&&` adds `1`, and `?:` adds
+`1`).
 
-The project should choose one of these approaches deliberately:
+`??`, `??=`, pattern `and`/`or`, switch arms and guards, and exception filters
+have explicit counting rules. Local functions, lambdas, and anonymous methods
+are separate executable units; their decisions do not inflate the enclosing
+unit. Async and iterator syntax add no points by themselves.
 
-- **Syntax-based mode:** predictable, fast, and independent of semantic compilation.
-- **CFG-based mode:** potentially more accurate, but requires semantic models and careful handling to avoid double-counting.
-- **Hybrid mode:** use one authoritative algorithm and use syntax only for constructs the CFG does not represent.
+### Coverage handling
 
-Do not add CFG counting on top of syntax counting without calibration tests. An `if` or loop must not be counted twice.
+Reports distinguish measured coverage, measured zero coverage, and unknown
+coverage. Unknown values render as `N/A` in the table and `null` in JSON, and
+do not produce a CRAP score. Cobertura mapping already normalizes path
+separators, resolves report- and project-root-relative paths, handles XML
+namespaces, avoids ambiguous basename matches, and merges duplicate lines and
+multiple reports. These behaviors have focused tests.
 
-A future `docs/complexity.md` should contain examples such as:
+### CLI workflow
 
-```csharp
-int Plain() => 1;                         // CC = 1
-int Branch(bool value) => value ? 1 : 0; // CC = 2
-int Combined(bool a, bool b) => a && b ? 1 : 0; // CC = 4
-```
+The CLI already supports `.crap4csharp.json` include/exclude configuration,
+table and JSON output, baseline save/compare, whole-file `--changed`
+selection, and `--plan`. Test-project selection controls which tests run, not
+which solution sources are analyzed. Changed-file runs can infer related test
+projects from evaluated MSBuild references and `IsTestProject` values;
+`--plan` previews source and test selection without running tests.
 
-The examples should be verified by automated tests.
+## Remaining Design Areas
 
-### 3. Count more C# decision constructs
-
-Review and test support for constructs that are currently missing or need an explicit policy:
-
-- Null-coalescing: `??`.
-- Null-coalescing assignment: `??=`.
-- Pattern combinators: `and`, `or`, and `not`.
-- Property and relational patterns.
-- `switch` sections and guards.
-- `when` filters in exception handlers.
-- `yield` and iterator control flow.
-- Async state-machine constructs.
-
-The goal is not to count every syntax node. The goal is to count independent execution paths consistently and explainably.
-
-Local functions, lambdas, and anonymous methods are analyzed as separate
-executable units. Their decisions are excluded from containing-unit complexity,
-and shared Cobertura lines belong to the innermost unit. Tests and the naming
-and coverage-attribution policy are documented in `docs/complexity.md`.
-
-### 5. Improve coverage semantics
-
-The current analyzer accepts coverage as a fraction from `0.0` to `1.0`. Keep that internal contract, but distinguish these states in reports:
-
-- `Measured`: a coverage report contained matching executable lines.
-- `Uncovered`: matching lines were present, but none were hit.
-- `Unknown`: no coverage report or no matching file/line data was available.
-
-The analyzer now preserves missing or unmatched coverage as unknown. Reports use `N/A` and do not calculate a CRAP score for those methods. Measured `0%` coverage remains distinct from unknown coverage.
-
-Consider adding a command-line policy:
-
-```text
---missing-coverage fail
---missing-coverage zero
---missing-coverage skip
-```
-
-The default should be documented and consistent in table, JSON, and exit-code behavior.
-
-### 6. Make coverage mapping more reliable
-
-Cobertura reports can use different path formats. Improve mapping with these safeguards:
-
-- Normalize `/` and `\\` consistently.
-- Prefer exact absolute-path matches.
-- Resolve paths relative to the coverage report directory and project root.
-- Use source-root configuration when available.
-- Avoid basename-only matching when two files share the same name.
-- Report ambiguous matches instead of silently selecting one.
-- Support Cobertura XML namespaces.
-- Deduplicate line entries from multiple classes or partial reports.
-
-A diagnostic mode would help:
-
-```bash
-crap4csharp --coverage coverage.cobertura.xml --explain-coverage
-```
-
-It could show which coverage file and line entries were used for each method.
+The sections below describe possible extensions to the implemented baseline.
+The **Suggested Roadmap** at the end marks which items are verified complete
+and which remain future work.
 
 ### 8. Improve test-command execution
 
 The default test command is convenient, but shell execution has platform and quoting risks. Improvements could include:
 
-- Accepting repeated arguments instead of one shell command string.
+- Using structured process arguments for the default/custom root-level command;
+  explicit `--test-project` runs already use `ProcessStartInfo.ArgumentList`.
 - Supporting `--test-filter` directly so coverage can be collected from a selected subset of tests within each test project.
-- Keeping source-analysis selection independent from test-runner selection; `--test-project` controls which tests run, not which solution source files are analyzed.
 - Passing `--results-directory` safely.
 - Supporting `--no-build` and `--no-restore`.
 - Capturing test output in a log file.
 - Preserving the test process exit code and error details.
 - Avoiding shell-specific quoting where possible.
+- Supporting a configurable test timeout and reliable cancellation of the
+  `dotnet test` process tree.
+
+Implemented for `--changed` runs without an explicit test project: the tool
+maps selected source files to owning projects, then uses evaluated MSBuild
+project references—including transitive references—to select solution projects
+marked `IsTestProject`. An explicit `--test-project` remains an override. If
+inference finds no unambiguous solution or safe match, it stops rather than
+falling back to testing the entire solution. The `--plan` preview shows each
+inferred project and its matching source-project reference. See the README and
+usage guide for behavior and limitations.
+
+Test filtering should be configurable because frameworks and repository tag
+conventions differ. A policy may exclude known slow or integration-test
+categories, but the preview must show the exact filter and selected project(s).
 
 Example future usage:
 
@@ -120,7 +90,6 @@ The current table and JSON reports are a good foundation. Consider adding:
 - SARIF for code-scanning systems.
 - JUnit-style quality reports.
 - Markdown summaries for pull requests.
-- Baseline comparison output.
 
 A SARIF result could identify the method location and include:
 
@@ -135,6 +104,12 @@ A SARIF result could identify the method location and include:
 A project may contain existing high scores that cannot be fixed immediately. The CLI now supports versioned JSON snapshots and comparison runs, allowing teams to prevent new risk without requiring an immediate cleanup of the whole repository.
 
 Save the current analysis with `--update-baseline` (default file: `.crap4csharp-baseline.json`) and compare a later run with `--baseline <file>`. Changed-file selection through `--changed` can be combined with a saved baseline to focus the comparison on edited files.
+
+Future changed-code selection could use Git diff hunks to select executable
+units whose source spans intersect edited lines. This would complement the
+current whole-file `--changed` behavior. Define how nested functions and
+lambdas are selected when an edited line belongs to an enclosing or nested
+unit, and keep file-level selection available for callers who want it.
 
 The current regression policy is:
 
@@ -175,27 +150,17 @@ Example:
 }
 ```
 
-### 13. Improve output for people
+### 13. Improve report output
 
-Borrow the useful visual language from editor integrations without adding an editor dependency.
+Implemented report controls include `--top`, `--min-score`, selectable sorting,
+opt-in paths relative to the analysis root, and a displayed-versus-total count
+in table output. These affect presentation only; threshold and baseline checks
+still use the full analyzed metric set. See the README and bundled usage guide.
 
-Recommended table columns:
-
-```text
-Score  Risk  Coverage  CC  File:Line  Method
-```
-
-Useful additions:
-
-- Stable risk labels.
-- `--top <count>`.
-- `--min-score <number>`.
-- `--sort score|complexity|coverage|location`.
-- Relative paths instead of absolute paths by default.
-- A summary of unknown coverage mappings.
-- A suggested next action for each risk band.
-
-The JSON schema should remain stable and versioned if external tools are expected to consume it.
+Potential follow-ups are stable risk labels, a summary of unknown coverage
+mappings, and suggested actions for agreed risk bands. Preserve the current
+JSON metric properties; version the schema if external consumers require an
+explicit compatibility contract.
 
 ### 15. Add a library API
 
@@ -271,27 +236,55 @@ Diagnostics should go to stderr so JSON stdout remains machine-readable.
 
 ## Suggested Roadmap
 
+### Completed
+
+- Syntax-based complexity contract, documented examples, decision-construct
+  tests, and separate analysis of local functions, lambdas, and anonymous
+  methods (`docs/complexity.md`, `crap4csharp.tests/ComplexityWalkerTests.cs`).
+- Metric-calibration fixtures covering complexity, Cobertura coverage, CRAP
+  scores, and unknown coverage (`crap4csharp.tests/Fixtures/MetricCalibration`).
+- Unknown-coverage handling in table/JSON output; Cobertura namespace and path
+  normalization, report/project-relative path resolution, ambiguous-file
+  protection, duplicate-line handling, and multi-report merging.
+- `.crap4csharp.json` include/exclude configuration and explicit `--config`.
+- Versioned baseline save/compare and whole-file `--changed` selection.
+- Explicit test-project selection; for changed-file runs, test-project
+  inference from evaluated MSBuild references and `IsTestProject`, with a
+  read-only `--plan` preview.
+- Table and JSON report formats, plus `--help`, `--guide`, and `--examples`.
+- Report-only `--top`, `--min-score`, `--sort score|complexity|coverage|location`,
+  and opt-in analysis-root-relative paths. These options do not change threshold
+  or baseline evaluation.
+
 ### Near term
 
-1. Add unit tests and metric calibration fixtures.
-2. Add `??` and `??=` policy/tests.
-3. Improve coverage path matching and report unknown coverage.
-4. Add a dedicated complexity documentation page.
+- Add coverage diagnostics and freshness reporting, including the report path,
+  timestamp, and method-to-file/line mapping; consider a configurable policy
+  for missing coverage.
+- Add changed-line or changed-method selection; `--changed` currently selects
+  whole files.
+- Add test-run controls such as `--test-filter`, argument-safe default command
+  execution, `--no-build`, `--no-restore`, output logging, and a configurable
+  timeout with process-tree cancellation.
+- Add structured reports such as SARIF and Markdown (and consider CSV/JUnit).
 
 ### Medium term
 
-1. Add configuration-file support.
-2. Add `--top`, `--min-score`, and relative-path output.
-3. Add SARIF and Markdown reports.
-5. Add more coverage format adapters.
+- Add configurable risk-category thresholds and policies.
+- Add stable risk labels to table/JSON output after agreeing on category bands.
+- Add a summary of unknown coverage mappings to reports or verbose diagnostics.
+- Add more coverage format adapters.
+- Version the JSON report schema if external consumers depend on it.
 
 ### Long term
 
-1. Separate the analyzer into a reusable library project.
-2. Add optional semantic/CFG complexity analysis.
-3. Add parallel analysis and caching.
-4. Add optional MSBuild integration.
-5. Consider editor integrations as separate clients of the library.
+- Separate the analyzer into a reusable library project.
+- Evaluate optional semantic/CFG complexity analysis against the existing
+  syntax-based calibration fixtures before changing scores.
+- Add parallel analysis and caching if measurements show analysis time warrants
+  it.
+- Add optional MSBuild integration.
+- Consider editor integrations as separate clients of the library.
 
 ## Guiding Principle
 

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<coverage>
+  <packages>
+    <package name="metric-calibration">
+      <classes>
+        <class filename="MetricCalibration.cs" name="MetricCalibration">
+          <lines>
+            <line number="4" hits="1" />
+            <line number="8" hits="1" />
+            <line number="10" hits="0" />
+            <line number="15" hits="0" />
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>

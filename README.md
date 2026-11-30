@@ -81,7 +81,7 @@ Build and install the local package during development:
 dotnet pack crap4csharp/crap4csharp.csproj --configuration Release
 dotnet tool install --global \
   --add-source crap4csharp/nupkg \
-  crap4csharp --version 0.3.3
+  crap4csharp --version 0.3.4
 ```
 
 After installation, run the tool from any directory:
@@ -97,7 +97,7 @@ tool with:
 ```bash
 dotnet tool update --global \
   --add-source crap4csharp/nupkg \
-  crap4csharp --version 0.3.3
+  crap4csharp --version 0.3.4
 ```
 
 ### Install as a repository-local tool
@@ -110,7 +110,7 @@ dotnet new tool-manifest
 dotnet pack crap4csharp/crap4csharp.csproj --configuration Release
 dotnet tool install \
   --add-source crap4csharp/nupkg \
-  crap4csharp --version 0.3.3
+  crap4csharp --version 0.3.4
 ```
 
 Run the local installation with:
@@ -201,6 +201,10 @@ rerun workflow. Both are bundled with the tool and work from any directory.
 --skip-tests            Do not run dotnet test; coverage is optional
 --test-command <value>  Run a custom test command before analysis
 --threshold <number>    Fail if any score exceeds this value (default: 30)
+--top <count>           Show only the first N results after sorting
+--min-score <number>    Show only results at or above this CRAP score
+--sort <field>          Sort by score, complexity, coverage, or location
+--relative-paths        Show report paths relative to the analysis root
 --format <table|json>   Select report format (default: table)
 --examples              Show common command examples
 --guide                 Show the full workflow and limitations
@@ -222,7 +226,15 @@ crap4csharp --project src/Orders/Orders.csproj --skip-tests
 crap4csharp --solution Company.sln --skip-tests
 ```
 
-Analyze only changed C# files and collect coverage from selected test projects:
+Analyze changed C# files and infer relevant test projects from the solution's
+evaluated project-reference graph:
+
+```bash
+crap4csharp --solution Company.sln --changed --plan
+crap4csharp --solution Company.sln --changed
+```
+
+To override inference, explicitly select test projects:
 
 ```bash
 crap4csharp --solution Company.sln --changed \
@@ -236,10 +248,23 @@ changed files are intersected with the selected project or solution, positional
 filters, and `.crap4csharp.json` source filters. It requires a Git working tree.
 
 Each repeated `--test-project` runs only that project for coverage; Cobertura
-reports from all selected projects are merged. Without this option, the existing
-root-level `dotnet test` behavior is unchanged. Test-project selection does not
-change which source projects are analyzed. It cannot be combined with
-`--skip-tests`, `--coverage`, or `--test-command`.
+reports from all selected projects are merged. For `--changed` runs without an
+explicit test project, crap4csharp maps selected files to their owning projects
+and selects solution test projects that reference those owners, directly or
+transitively. This uses evaluated MSBuild `ProjectReference` and
+`IsTestProject` values. It runs the full suite in each inferred project; test
+filtering is not supported. `--plan` lists each inferred project and the source
+project reference that explains the selection.
+
+Inference requires an unambiguous solution containing the changed source
+projects. The tool searches upward from the analysis root if `--solution` is
+omitted. If it cannot safely identify a solution or a matching test project, it
+stops without running tests; test projects must evaluate `IsTestProject=true`
+(normally supplied by their test SDK after restore). Pass `--test-project` to
+override inference. For non-`--changed` runs, the existing root-level
+`dotnet test` behavior is unchanged. `--test-project` does not change which
+source projects are analyzed and cannot be combined with `--skip-tests`,
+`--coverage`, or `--test-command`.
 
 Add `--plan` to preview the selected source units, test scope, and exact test
 commands without running tests, collecting coverage, or writing reports/baselines.
@@ -318,8 +343,10 @@ Project-aware discovery currently behaves as follows:
   current default test command runs from the selected root.
 - `--test-project` selects projects to run for coverage; test projects are not
   automatically removed from the analyzed source set.
-- `.crap4csharp.json` supports explicit include and exclude patterns, but project
-  discovery does not evaluate all MSBuild conditions.
+- `.crap4csharp.json` supports explicit include and exclude patterns. Source
+  compile-item discovery does not evaluate all MSBuild conditions; automatic
+  test-project inference separately queries evaluated `ProjectReference` and
+  `IsTestProject` values.
 - Without `--project` or `--solution`, the tool falls back to recursive
   directory scanning and its existing directory-name exclusions.
 
@@ -366,17 +393,33 @@ Use a stricter quality gate:
 crap4csharp --threshold 8
 ```
 
+Focus the report on the highest-scoring results, using analysis-root-relative
+paths:
+
+```bash
+crap4csharp --min-score 15 --top 20 --sort score --relative-paths
+```
+
+`--sort score` orders highest scores first (the default); `complexity` orders
+highest complexity first; `coverage` orders lowest measured coverage first;
+and `location` orders by file and line. Unknown scores or coverage values sort
+last for their respective sort fields. `--min-score` keeps numeric scores at or
+above the value and omits units whose score is unknown. `--top` is applied after
+sorting and score filtering. These options affect only displayed table/JSON
+results: `--threshold` and `--baseline` still evaluate every analyzed unit.
+Relative paths are opt-in and are based on the selected analysis root.
+
 ## Example output
 
 ```text
 CRAP score analysis
-Score    Coverage  CC  Method
+Score    Coverage  CC  Executable unit
 -------  --------  --  ------
   42.00      0.0%   6  C:\repo\src\Orders\OrderRouter.cs:24 Route
   12.50     66.7%   5  C:\repo\src\Orders\Order.cs:18 ApplyDiscount
    1.00    100.0%   1  C:\repo\src\Orders\OrderId.cs:7 ToString
 
-Methods: 3; worst score: 42.00
+Showing 3 of 3 executable unit(s); worst score: 42.00
 ```
 
 The report is sorted by score, so the first rows are the best candidates for additional tests or simplification.

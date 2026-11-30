@@ -15,4 +15,7 @@
     <ProjectReference Include="..\crap4csharp\crap4csharp.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="Fixtures\MetricCalibration\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

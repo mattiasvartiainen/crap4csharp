@@ -98,6 +98,61 @@ public class ApplicationSelectionTests
     }
 
     [Fact]
+    public async Task RunAsync_ChangedPlanInfersTransitiveTestProjectFromSolutionGraph()
+    {
+        using var fixture = GitRepositoryFixture.Create();
+        var analysisProject = CreateProject(fixture.Path, "Application.csproj");
+        var testProject = CreateProject(fixture.Path, "Selected.Tests.csproj");
+        File.WriteAllText(testProject,
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>" +
+            "<ItemGroup><ProjectReference Include=\"Application.csproj\" /></ItemGroup></Project>");
+        var sourceFile = Path.Combine(fixture.Path, "Source.cs");
+        File.WriteAllText(sourceFile, "public class Source { public void Work() { } }");
+        WriteSolution(fixture.Path, "Application.csproj", "Selected.Tests.csproj");
+        await InitializeGitRepositoryAsync(fixture.Path);
+        File.WriteAllText(sourceFile, "public class Source { public void Work() { if (true) { } } }");
+        var runner = new RecordingTestRunner();
+
+        var result = await RunWithCapturedConsoleAndReturnOutputAsync(
+            ["--solution", Path.Combine(fixture.Path, "Test.sln"), "--changed", "--plan"],
+            runner);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("Inferred: Selected.Tests.csproj references (directly or transitively) changed source project(s): Application.csproj", result.Output);
+        Assert.Contains(DotnetTestRunner.FormatProjectCommand(
+            testProject,
+            Path.Combine(fixture.Path, ".crap4csharp-test-results", "project-001")), result.Output);
+        Assert.Empty(runner.SelectedProjects);
+        Assert.Equal(0, runner.DefaultRunCount);
+    }
+
+    [Fact]
+    public async Task RunAsync_ChangedInferenceWithoutMatchingTestProjectDoesNotRunSolutionTests()
+    {
+        using var fixture = GitRepositoryFixture.Create();
+        CreateProject(fixture.Path, "Application.csproj");
+        var testProject = CreateProject(fixture.Path, "Unrelated.Tests.csproj");
+        File.WriteAllText(testProject,
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
+        var sourceFile = Path.Combine(fixture.Path, "Source.cs");
+        File.WriteAllText(sourceFile, "public class Source { public void Work() { } }");
+        WriteSolution(fixture.Path, "Application.csproj", "Unrelated.Tests.csproj");
+        await InitializeGitRepositoryAsync(fixture.Path);
+        File.WriteAllText(sourceFile, "public class Source { public void Work() { if (true) { } } }");
+        var runner = new RecordingTestRunner();
+
+        var result = await RunWithCapturedConsoleAsync(
+            ["--solution", Path.Combine(fixture.Path, "Test.sln"), "--changed"],
+            runner);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("No test project", result.Error);
+        Assert.Contains("no tests were run", result.Error);
+        Assert.Equal(0, runner.DefaultRunCount);
+        Assert.Empty(runner.SelectedProjects);
+    }
+
+    [Fact]
     public async Task RunAsync_WithNoChangedSourcesFailsBeforeRunningTests()
     {
         using var fixture = GitRepositoryFixture.Create();
@@ -187,6 +242,15 @@ public class ApplicationSelectionTests
         var path = Path.Combine(root, name);
         File.WriteAllText(path, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
         return path;
+    }
+
+    private static void WriteSolution(string root, params string[] projectNames)
+    {
+        var projects = projectNames.Select((name, index) =>
+            $"Project(\"{{00000000-0000-0000-0000-{index + 1:D12}}}\") = \"{Path.GetFileNameWithoutExtension(name)}\", \"{name}\", \"{{10000000-0000-0000-0000-{index + 1:D12}}}\"{Environment.NewLine}EndProject");
+        File.WriteAllText(
+            Path.Combine(root, "Test.sln"),
+            "Microsoft Visual Studio Solution File, Format Version 12.00" + Environment.NewLine + string.Join(Environment.NewLine, projects));
     }
 
     private static async Task<(int ExitCode, string Error)> RunWithCapturedConsoleAsync(string[] args, ITestRunner runner)

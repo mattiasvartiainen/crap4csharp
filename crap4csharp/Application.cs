@@ -36,6 +36,7 @@ public static class CrapApplication
                     : AnalysisRootResolver.Resolve(currentDirectory, options.Paths);
             var configuration = AnalysisConfiguration.Load(root, options.ConfigPath, currentDirectory);
             var testProjects = ResolveTestProjects(options.TestProjects, currentDirectory);
+            IReadOnlyList<InferredTestProject> inferredTestProjects = [];
             IReadOnlyList<string>? files = null;
             if (options.ChangedOnly)
             {
@@ -45,9 +46,17 @@ public static class CrapApplication
             }
 
             files ??= FindSourceFiles(root, options, configuration);
+            if (ShouldInferTestProjects(options))
+            {
+                var projectScope = FindProjectScope(root, options, files);
+                inferredTestProjects = new ProjectTestProjectResolver(new MsBuildEvaluatedProjectReader())
+                    .Resolve(projectScope, files);
+                testProjects = inferredTestProjects.Select(project => project.ProjectPath).ToArray();
+            }
+
             if (options.PreviewPlan)
             {
-                WritePlan(root, files, testProjects, options);
+                WritePlan(root, files, testProjects, options, inferredTestProjects);
                 return 0;
             }
 
@@ -95,13 +104,17 @@ public static class CrapApplication
                 BaselineReportWriter.Write(baselineComparison, options.Threshold, Console.Error);
             }
 
+            var reportMetrics = ReportWriter.Prepare(
+                metrics,
+                new ReportOptions(options.Top, options.MinimumScore, options.Sort, options.RelativePaths),
+                root);
             if (options.Format == OutputFormat.Json)
             {
-                ReportWriter.WriteJson(metrics);
+                ReportWriter.WriteJson(reportMetrics);
             }
             else
             {
-                ReportWriter.WriteTable(metrics);
+                ReportWriter.WriteTable(reportMetrics, metrics.Count);
             }
 
             if (baselineComparison is not null)
@@ -157,6 +170,53 @@ public static class CrapApplication
         return new SourceFileSelector().Select(files, root, options.Paths, configuration);
     }
 
+    private static bool ShouldInferTestProjects(Options options) =>
+        options.ChangedOnly
+        && options.TestProjects.Count == 0
+        && options.CoveragePath is null
+        && !options.SkipTests
+        && options.TestCommand is null;
+
+    private static IReadOnlyList<ProjectSourceInfo> FindProjectScope(
+        string root,
+        Options options,
+        IReadOnlyList<string> selectedSourceFiles)
+    {
+        if (options.SolutionPath is not null)
+        {
+            return new SolutionProjectReader().Read(Path.GetFullPath(options.SolutionPath));
+        }
+
+        var targetProjectPath = options.ProjectPath is null ? null : Path.GetFullPath(options.ProjectPath);
+        var currentDirectory = new DirectoryInfo(root);
+        while (currentDirectory is not null)
+        {
+            var solutions = Directory.EnumerateFiles(currentDirectory.FullName, "*.sln")
+                .Concat(Directory.EnumerateFiles(currentDirectory.FullName, "*.slnx"))
+                .Select(path => new SolutionProjectReader().Read(path))
+                .Where(projects => targetProjectPath is null
+                    ? projects.Any(project => project.CompileItems.Any(selectedSourceFiles.Contains))
+                    : projects.Any(project => PathComparer.Instance.Equals(project.ProjectPath, targetProjectPath)))
+                .ToArray();
+
+            if (solutions.Length > 1)
+            {
+                throw new InvalidOperationException(
+                    $"Multiple solutions containing the selected project were found under '{currentDirectory.FullName}'. Specify --solution to choose one.");
+            }
+
+            if (solutions.Length == 1)
+            {
+                return solutions[0];
+            }
+
+            currentDirectory = currentDirectory.Parent;
+        }
+
+        throw new InvalidOperationException(
+            "Could not find a solution containing the selected source project. Specify --solution or --test-project explicitly; no tests were run.");
+    }
+
     private static IReadOnlyList<string> ResolveTestProjects(IReadOnlyList<string> projectPaths, string currentDirectory)
     {
         var resolvedPaths = projectPaths
@@ -180,7 +240,12 @@ public static class CrapApplication
         return resolvedPaths;
     }
 
-    private static void WritePlan(string root, IReadOnlyList<string> files, IReadOnlyList<string> testProjects, Options options)
+    private static void WritePlan(
+        string root,
+        IReadOnlyList<string> files,
+        IReadOnlyList<string> testProjects,
+        Options options,
+        IReadOnlyList<InferredTestProject> inferredTestProjects)
     {
         Console.WriteLine("Execution plan (preview only)");
         Console.WriteLine($"Analysis root: {root}");
@@ -214,6 +279,12 @@ public static class CrapApplication
         else if (testProjects.Count > 0)
         {
             Console.WriteLine($"Tests: full test suite in {testProjects.Count} selected project(s); no test filter is applied.");
+            foreach (var inferredProject in inferredTestProjects)
+            {
+                var referencedProjects = string.Join(", ", inferredProject.ReferencedSourceProjects.Select(Path.GetFileName));
+                Console.WriteLine($"  Inferred: {Path.GetRelativePath(root, inferredProject.ProjectPath)} references (directly or transitively) changed source project(s): {referencedProjects}");
+            }
+
             var resultsDirectory = Path.Combine(root, CoverageFileLocator.DefaultResultsDirectoryName);
             for (var index = 0; index < testProjects.Count; index++)
             {
@@ -257,10 +328,15 @@ public static class CrapApplication
         Console.WriteLine("  --coverage <file>       Use an existing Cobertura XML report");
         Console.WriteLine("  --changed               Analyze changed C# files in the current Git worktree");
         Console.WriteLine("  --test-project <file>   Run this test project for coverage (repeatable)");
+        Console.WriteLine("                          Without it, --changed infers test projects from the solution graph");
         Console.WriteLine("  --plan                  Preview selected source units and test commands without running them");
         Console.WriteLine("  --skip-tests            Do not run dotnet test; coverage is optional");
         Console.WriteLine("  --test-command <value>  Run a custom test command before analysis");
         Console.WriteLine("  --threshold <number>    Fail if any score exceeds this value (default: 30)");
+        Console.WriteLine("  --top <count>           Show only the first N results after sorting");
+        Console.WriteLine("  --min-score <number>    Show only results at or above this CRAP score");
+        Console.WriteLine("  --sort <field>          Sort by score, complexity, coverage, or location");
+        Console.WriteLine("  --relative-paths        Show report paths relative to the analysis root");
         Console.WriteLine("  --baseline <file>       Compare results with a saved baseline");
         Console.WriteLine("  --update-baseline       Save results (default: .crap4csharp-baseline.json)");
         Console.WriteLine("  --format <table|json>   Select report format (default: table)");
@@ -286,6 +362,10 @@ public static class CrapApplication
         public string? BaselinePath { get; private set; }
         public bool UpdateBaseline { get; private set; }
         public double Threshold { get; private set; } = 30;
+        public int? Top { get; private set; }
+        public double? MinimumScore { get; private set; }
+        public ReportSortOrder Sort { get; private set; } = ReportSortOrder.Score;
+        public bool RelativePaths { get; private set; }
         public OutputFormat Format { get; private set; } = OutputFormat.Table;
         public bool ShowHelp { get; private set; }
         public List<string> Paths { get; } = [];
@@ -342,12 +422,42 @@ public static class CrapApplication
                         options.UpdateBaseline = true;
                         break;
                     case "--threshold":
-                        if (!double.TryParse(NextValue(args, ref index, "--threshold"), NumberStyles.Float, CultureInfo.InvariantCulture, out var threshold) || threshold < 0)
+                        if (!double.TryParse(NextValue(args, ref index, "--threshold"), NumberStyles.Float, CultureInfo.InvariantCulture, out var threshold) || !double.IsFinite(threshold) || threshold < 0)
                         {
                             throw new ArgumentException("--threshold must be a non-negative number.");
                         }
 
                         options.Threshold = threshold;
+                        break;
+                    case "--top":
+                        if (!int.TryParse(NextValue(args, ref index, "--top"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var top) || top <= 0)
+                        {
+                            throw new ArgumentException("--top must be a positive integer.");
+                        }
+
+                        options.Top = top;
+                        break;
+                    case "--min-score":
+                        if (!double.TryParse(NextValue(args, ref index, "--min-score"), NumberStyles.Float, CultureInfo.InvariantCulture, out var minimumScore) || !double.IsFinite(minimumScore) || minimumScore < 0)
+                        {
+                            throw new ArgumentException("--min-score must be a non-negative number.");
+                        }
+
+                        options.MinimumScore = minimumScore;
+                        break;
+                    case "--sort":
+                        var sort = NextValue(args, ref index, "--sort");
+                        options.Sort = sort.ToLowerInvariant() switch
+                        {
+                            "score" => ReportSortOrder.Score,
+                            "complexity" => ReportSortOrder.Complexity,
+                            "coverage" => ReportSortOrder.Coverage,
+                            "location" => ReportSortOrder.Location,
+                            _ => throw new ArgumentException("--sort must be 'score', 'complexity', 'coverage', or 'location'.")
+                        };
+                        break;
+                    case "--relative-paths":
+                        options.RelativePaths = true;
                         break;
                     case "--format":
                         var format = NextValue(args, ref index, "--format");

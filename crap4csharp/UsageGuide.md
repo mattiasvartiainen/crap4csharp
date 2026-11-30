@@ -39,26 +39,45 @@ crap4csharp --project src/Orders/Orders.csproj \
   --coverage TestResults/coverage.cobertura.xml
 ```
 
+Show only the top 20 scores of at least 15 with paths relative to the analysis
+root:
+
+```bash
+crap4csharp --min-score 15 --top 20 --sort score --relative-paths
+```
+
 Calculate complexity without coverage:
 
 ```bash
 crap4csharp --project src/Orders/Orders.csproj --skip-tests
 ```
 
-Preview a changed-code run before executing its test project:
+Preview a changed-code run with automatic test-project selection:
 
 ```bash
-crap4csharp --project src/Orders/Orders.csproj --changed --plan \
-  --test-project tests/Orders.Tests/Orders.Tests.csproj
+crap4csharp --solution Company.sln --changed --plan
 ```
 
-The preview lists executable units in the selected source files, the test
-scope, and the command that would run. It does not run tests, collect coverage,
-compare or update a baseline, or write report files. `--changed` selects whole
-files, and each selected test project currently runs its full suite without a
-test filter. It also warns that an actual test run clears the existing
-`.crap4csharp-test-results` directory first. Plan output is plain text,
-including when `--format json` is set.
+For `--changed` runs without `--test-project`, the tool maps selected files to
+their owning projects and uses evaluated MSBuild project references to select
+test projects that reference those owners directly or transitively. If
+`--solution` is omitted, it searches upward from the analysis root for one
+unambiguous solution containing the selected projects. `--plan` shows each
+inferred test project and why it matches. It does not run tests, collect
+coverage, compare or update a baseline, or write report files. `--changed`
+selects whole files, and each inferred or explicitly selected test project runs
+its full suite without a test filter. If inference cannot find a safe match,
+the command stops without falling back to testing the whole solution. Test
+projects must evaluate `IsTestProject=true` (normally supplied by their test
+SDK after restore). Pass `--test-project` to override inference. Plan output is
+plain text, including when `--format json` is set.
+
+An explicit test-project selection remains available:
+
+```bash
+crap4csharp --solution Company.sln --changed --plan \
+  --test-project tests/Orders.Tests/Orders.Tests.csproj
+```
 
 ## Baseline, edit, and rerun
 
@@ -117,6 +136,24 @@ Use `--baseline <file> --update-baseline` to replace a custom snapshot, or run
 `--update-baseline` with `--changed`: that would overwrite the full snapshot with
 only the changed-file results.
 
+## Report controls
+
+`--sort` accepts `score`, `complexity`, `coverage`, or `location`. Score and
+complexity are sorted highest first; coverage is sorted lowest first; location
+is sorted by file and then line. Unknown score/coverage values sort last when
+sorting by the corresponding field. The default sort is score descending.
+
+`--min-score <number>` keeps numeric CRAP scores greater than or equal to the
+value; executable units with unknown scores are omitted from this filtered
+report. `--top <count>` keeps the first positive number of results after sorting
+and score filtering. `--relative-paths` changes report paths to be relative to
+the analysis root; absolute paths remain the default.
+
+These controls filter and order only the table or JSON report. They do not
+reduce the analyzed source set, the units checked by `--threshold`, or the units
+compared with `--baseline`. JSON retains the same array and metric properties;
+the options affect which metrics appear and, when requested, the `File` value.
+
 
 ## What gets selected
 
@@ -132,8 +169,14 @@ only the changed-file results.
 - Selecting test projects controls which tests run for coverage; it does not
   change which production source is analyzed. Use `--project` to restrict
   source analysis to a production project.
-- Without `--test-project`, the default test command runs from the selected
-  analysis root and may run all tests in that project or solution.
+- For changed-code runs without `--test-project`, test projects are inferred
+  from the evaluated solution reference graph. If inference is not safe, no
+  tests run and the command asks for an explicit selection.
+- For non-changed runs without `--test-project`, the default test command runs
+  from the selected analysis root and may run all tests found there.
+- Test inference evaluates MSBuild `ProjectReference` and `IsTestProject` values.
+  Source compile-item discovery remains best-effort and does not evaluate every
+  MSBuild condition.
 - `--test-project` cannot be combined with `--skip-tests`, `--coverage`, or
   `--test-command`.
 

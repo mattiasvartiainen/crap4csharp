@@ -1,0 +1,26 @@
+[
+  {
+    "method": "Plain",
+    "complexity": 1,
+    "coverage": 1.0,
+    "crapScore": 1.0
+  },
+  {
+    "method": "Partial",
+    "complexity": 2,
+    "coverage": 0.5,
+    "crapScore": 2.5
+  },
+  {
+    "method": "Uncovered",
+    "complexity": 3,
+    "coverage": 0.0,
+    "crapScore": 12.0
+  },
+  {
+    "method": "Unknown",
+    "complexity": 2,
+    "coverage": null,
+    "crapScore": null
+  }
+]

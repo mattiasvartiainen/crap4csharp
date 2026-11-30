@@ -73,4 +73,6 @@ The `Combined` example is `1 + 1` for `&&` plus `1` for `?:`, so its score is
 Changes to this contract change CRAP scores. Any change to the counted syntax
 must update this document and add or adjust calibration tests before it is
 merged. The tests in `crap4csharp.tests/ComplexityWalkerTests.cs` are the
-executable reference for the current contract.
+executable reference for syntax counting. The checked-in fixtures in
+`crap4csharp.tests/Fixtures/MetricCalibration` pin end-to-end complexity,
+Cobertura coverage, CRAP-score, and unknown-coverage results.
