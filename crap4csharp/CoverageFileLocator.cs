@@ -25,14 +25,23 @@ public static class CoverageFileLocator
 
     public static string FindFreshCoverageFile(string root, DateTime startedAtUtc, string? searchRoot = null)
     {
+        return FindFreshCoverageFiles(root, startedAtUtc, searchRoot)
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .First();
+    }
+
+    public static IReadOnlyList<string> FindFreshCoverageFiles(string root, DateTime startedAtUtc, string? searchRoot = null)
+    {
         var directory = Path.GetFullPath(searchRoot ?? root);
-        var coverage = Directory.EnumerateFiles(directory, "coverage.cobertura.xml", SearchOption.AllDirectories)
+        var coverageFiles = Directory.EnumerateFiles(directory, "coverage.cobertura.xml", SearchOption.AllDirectories)
             .Where(path => !IsUnderBinDirectory(path))
             .Where(path => File.GetLastWriteTimeUtc(path) >= startedAtUtc)
-            .OrderByDescending(File.GetLastWriteTimeUtc)
-            .FirstOrDefault();
+            .OrderBy(path => path, PathComparer.Instance)
+            .ToArray();
 
-        return coverage ?? throw new FileNotFoundException(
+        return coverageFiles.Length > 0
+            ? coverageFiles
+            : throw new FileNotFoundException(
             "No fresh coverage.cobertura.xml was found. Add coverlet.collector to a test project, ensure the test command emits Cobertura XML, or pass --coverage <path>.");
     }
 

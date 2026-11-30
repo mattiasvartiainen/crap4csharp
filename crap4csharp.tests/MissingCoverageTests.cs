@@ -11,9 +11,12 @@ public class MissingCoverageTests
         using var coverage = CoberturaFixture.Create(fixture.FilePath, "<line number=\"1\" hits=\"1\" />");
         var unmatchedSource = Path.Combine(Path.GetDirectoryName(fixture.FilePath)!, "Different.cs");
 
-        var result = new CoberturaCoverageReader().Read(coverage.FilePath).GetCoverage(unmatchedSource, 1, 10);
+        var data = new CoberturaCoverageReader().Read(coverage.FilePath);
+        var diagnostic = data.ExplainCoverage(unmatchedSource, 1, 10);
+        var result = data.GetCoverage(unmatchedSource, 1, 10);
 
         Assert.Null(result);
+        Assert.Equal(CoverageMatchStatus.NoMatchingFile, diagnostic.Status);
     }
 
     [Fact]
@@ -73,7 +76,11 @@ public class MissingCoverageTests
                 """;
             File.WriteAllText(coveragePath, xml);
 
-            var result = new CoberturaCoverageReader().Read(coveragePath).GetCoverage(fixture.FilePath, 1, 10);
+            var data = new CoberturaCoverageReader().Read(coveragePath);
+            var diagnostic = data.ExplainCoverage(fixture.FilePath, 1, 10);
+            Assert.Equal(CoverageMatchStatus.AmbiguousFile, diagnostic.Status);
+            Assert.Contains("multiple possible files", diagnostic.Message);
+            var result = data.GetCoverage(fixture.FilePath, 1, 10);
 
             Assert.Null(result);
         }

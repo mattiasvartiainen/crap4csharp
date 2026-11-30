@@ -3,6 +3,7 @@ using Crap4CSharp;
 
 namespace Crap4CSharp.Tests;
 
+[Collection("Console Output")]
 public class UnknownCoverageReportingTests
 {
     [Fact]
@@ -32,6 +33,7 @@ public class UnknownCoverageReportingTests
 
         var report = output.ToString();
         Assert.Contains("N/A", report);
+        Assert.Contains("Executable unit", report);
         Assert.Contains("worst score: N/A", report);
     }
 

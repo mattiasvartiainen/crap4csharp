@@ -39,10 +39,14 @@ Review and test support for constructs that are currently missing or need an exp
 - `switch` sections and guards.
 - `when` filters in exception handlers.
 - `yield` and iterator control flow.
-- Local functions and lambdas.
 - Async state-machine constructs.
 
 The goal is not to count every syntax node. The goal is to count independent execution paths consistently and explainably.
+
+Local functions, lambdas, and anonymous methods are analyzed as separate
+executable units. Their decisions are excluded from containing-unit complexity,
+and shared Cobertura lines belong to the innermost unit. Tests and the naming
+and coverage-attribution policy are documented in `docs/complexity.md`.
 
 ### 5. Improve coverage semantics
 
@@ -90,7 +94,8 @@ It could show which coverage file and line entries were used for each method.
 The default test command is convenient, but shell execution has platform and quoting risks. Improvements could include:
 
 - Accepting repeated arguments instead of one shell command string.
-- Supporting `--test-project` and `--test-filter` directly.
+- Supporting `--test-filter` directly so coverage can be collected from a selected subset of tests within each test project.
+- Keeping source-analysis selection independent from test-runner selection; `--test-project` controls which tests run, not which solution source files are analyzed.
 - Passing `--results-directory` safely.
 - Supporting `--no-build` and `--no-restore`.
 - Capturing test output in a log file.
@@ -129,12 +134,13 @@ A SARIF result could identify the method location and include:
 
 A project may contain existing high scores that cannot be fixed immediately. A baseline allows teams to prevent new risk without requiring an immediate cleanup of the whole repository.
 
+Changed-file selection is available through `--changed`: it intersects changed C# files with the selected project or solution and existing path/configuration filters. Baseline comparison remains future work so teams can distinguish newly introduced risk from existing high scores.
+
 Possible commands:
 
 ```bash
 crap4csharp --baseline .crap4csharp-baseline.json
 crap4csharp --update-baseline
-crap4csharp --changed
 ```
 
 Useful policies include:
@@ -266,16 +272,15 @@ Diagnostics should go to stderr so JSON stdout remains machine-readable.
 
 1. Add unit tests and metric calibration fixtures.
 2. Add `??` and `??=` policy/tests.
-3. Fix nested local-function and lambda handling.
-4. Improve coverage path matching and report unknown coverage.
-5. Add a dedicated complexity documentation page.
+3. Improve coverage path matching and report unknown coverage.
+4. Add a dedicated complexity documentation page.
 
 ### Medium term
 
 1. Add configuration-file support.
 2. Add `--top`, `--min-score`, and relative-path output.
 3. Add SARIF and Markdown reports.
-4. Add changed-code and baseline analysis.
+4. Add baseline comparison for changed methods.
 5. Add more coverage format adapters.
 
 ### Long term

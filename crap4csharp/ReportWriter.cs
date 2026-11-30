@@ -7,7 +7,7 @@ public static class ReportWriter
     public static void WriteTable(IReadOnlyList<MethodMetric> metrics)
     {
         Console.WriteLine("CRAP score analysis");
-        Console.WriteLine("Score    Coverage  CC  Method");
+        Console.WriteLine("Score    Coverage  CC  Executable unit");
         Console.WriteLine("-------  --------  --  ------");
         foreach (var metric in metrics)
         {

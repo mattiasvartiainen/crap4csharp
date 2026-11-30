@@ -38,10 +38,19 @@ they represent additional boolean combinations within that predicate.
 
 ## Nested executable bodies
 
-Local functions and lambdas are not folded into the complexity of the method
-that contains them. Their bodies are not reported as separate methods by the
-current analyzer. This prevents a nested implementation detail from changing
-the containing method's score or being counted twice.
+Local functions, lambdas, and anonymous methods are reported as separate
+executable units and are not folded into the complexity of their containing
+unit. Local functions use contextual names such as `Outer.Local`; lambdas and
+anonymous methods include their one-based source line and column, such as
+`Outer.<lambda@12:34>` or `Outer.<anonymous@12:34>`. Nested units are named
+relative to their containing unit.
+
+Coverage is line-based. Each executable unit excludes the complete source-line
+spans of its immediately nested executable units. If outer and nested code
+share a source line, the line is assigned to the innermost unit and excluded
+from its parent. If sibling units share a line, it is assigned to the first
+unit in source order. This avoids counting the same Cobertura line toward
+multiple units, at the cost of assigning a shared line wholly to one unit.
 
 Async and iterator syntax does not add points by itself. Only the explicit
 decision constructs in the source are counted; generated state-machine code is

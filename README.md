@@ -1,6 +1,6 @@
 # crap4csharp
 
-`crap4csharp` is a `.NET` command-line tool for finding C# methods that are both complex and insufficiently covered by tests.
+`crap4csharp` is a `.NET` command-line tool for finding complex C# executable units—including methods, local functions, lambdas, and anonymous methods—with insufficient test coverage.
 
 It is inspired by Uncle Bob's CRAP analyzers:
 
@@ -27,6 +27,11 @@ Where:
 
 The coverage term is deliberately weighted heavily. Well-tested complex code can have a manageable score, while complex code with little or no coverage rises quickly. Unknown coverage does not receive a fabricated CRAP score.
 
+Cobertura coverage data is required to calculate a numeric CRAP score, but not to
+calculate cyclomatic complexity. With `--skip-tests` and no `--coverage` report,
+the tool still reports complexity; coverage and CRAP scores are shown as `N/A`,
+and unknown scores are not checked against the CRAP threshold.
+
 | Score | Risk | Suggested response |
 | ---: | --- | --- |
 | `1–5` | Low | No immediate action required |
@@ -43,7 +48,7 @@ Run the tool from the root of the solution or project you want to analyze, or pr
 crap4csharp
 ```
 
-The default workflow:
+The default workflow (when neither `--coverage` nor `--skip-tests` is supplied):
 
 1. Runs `dotnet test` with the `XPlat Code Coverage` collector.
 2. Clears and recreates `.crap4csharp-test-results` so stale coverage cannot be reused.
@@ -59,19 +64,60 @@ The default threshold is `30`.
 
 The project is packaged as a standard .NET tool.
 
+The tool currently targets `.NET 10`, so install the .NET 10 SDK before using
+the commands below.
+
 Install from a NuGet source after publication:
 
 ```bash
 dotnet tool install --global crap4csharp
 ```
 
+### Install the local package globally
+
 Build and install the local package during development:
 
 ```bash
-dotnet pack crap4csharp/crap4csharp.csproj
+dotnet pack crap4csharp/crap4csharp.csproj --configuration Release
 dotnet tool install --global \
   --add-source crap4csharp/nupkg \
-  crap4csharp --version 0.1.0
+  crap4csharp --version 0.2.0
+```
+
+After installation, run the tool from any directory:
+
+```bash
+crap4csharp --help
+crap4csharp --project src/Orders/Orders.csproj --skip-tests
+```
+
+When rebuilding the package without changing its version, update the installed
+tool with:
+
+```bash
+dotnet tool update --global \
+  --add-source crap4csharp/nupkg \
+  crap4csharp --version 0.2.0
+```
+
+### Install as a repository-local tool
+
+A local tool manifest keeps the installation scoped to the repository instead
+of adding `crap4csharp` to the global tool path:
+
+```bash
+dotnet new tool-manifest
+dotnet pack crap4csharp/crap4csharp.csproj --configuration Release
+dotnet tool install \
+  --add-source crap4csharp/nupkg \
+  crap4csharp --version 0.2.0
+```
+
+Run the local installation with:
+
+```bash
+dotnet tool run crap4csharp --help
+dotnet tool run crap4csharp --project src/Orders/Orders.csproj --skip-tests
 ```
 
 Alternatively, run directly from the repository without installing:
@@ -136,6 +182,10 @@ read from this file.
 crap4csharp [paths] [options]
 ```
 
+The installed tool also provides built-in guidance: run `crap4csharp --examples`
+for common commands or `crap4csharp --guide` for the full baseline, edit, and
+rerun workflow. Both are bundled with the tool and work from any directory.
+
 ### Options
 
 ```text
@@ -143,10 +193,14 @@ crap4csharp [paths] [options]
 --solution <file>       Use a .sln or .slnx file to select the analysis root
 --config <file>        Use an explicit .crap4csharp.json file
 --coverage <file>       Use an existing Cobertura XML report
+--changed               Analyze changed C# files in the Git worktree
+--test-project <file>    Run a selected test project for coverage (repeatable)
 --skip-tests            Do not run dotnet test; coverage is optional
 --test-command <value>  Run a custom test command before analysis
 --threshold <number>    Fail if any score exceeds this value (default: 30)
 --format <table|json>   Select report format (default: table)
+--examples              Show common command examples
+--guide                 Show the full workflow and limitations
 --help                  Show help
 ```
 
@@ -165,6 +219,59 @@ crap4csharp --project src/Orders/Orders.csproj --skip-tests
 crap4csharp --solution Company.sln --skip-tests
 ```
 
+Analyze only changed C# files and collect coverage from selected test projects:
+
+```bash
+crap4csharp --solution Company.sln --changed \
+  --test-project tests/Orders.Tests/Orders.Tests.csproj \
+  --test-project tests/Payments.Tests/Payments.Tests.csproj
+```
+
+`--changed` includes staged and unstaged tracked changes and untracked, non-ignored
+C# files. Deleted files are skipped and renames use the destination path. The
+changed files are intersected with the selected project or solution, positional
+filters, and `.crap4csharp.json` source filters. It requires a Git working tree.
+
+Each repeated `--test-project` runs only that project for coverage; Cobertura
+reports from all selected projects are merged. Without this option, the existing
+root-level `dotnet test` behavior is unchanged. Test-project selection does not
+change which source projects are analyzed. It cannot be combined with
+`--skip-tests`, `--coverage`, or `--test-command`.
+
+### Baseline, edit, and rerun workflow
+
+To compare a full baseline with a focused rerun after editing code:
+
+1. Start with a clean Git working tree, or account for any existing changes:
+   `--changed` includes all staged and unstaged tracked changes and untracked,
+   non-ignored C# files; it does not track changes since the previous analysis.
+2. Run a baseline over the solution, selecting the test project or projects
+   that cover the code you plan to change:
+
+   ```bash
+   crap4csharp --solution Company.sln \
+     --test-project tests/Orders.Tests/Orders.Tests.csproj
+   ```
+
+3. Edit and save the method or methods.
+4. Rerun against the production project with `--changed` and the same relevant
+   test project or projects:
+
+   ```bash
+   crap4csharp --project src/Orders/Orders.csproj --changed \
+     --test-project tests/Orders.Tests/Orders.Tests.csproj
+   ```
+
+   To narrow this further to one changed file, add its path as a positional
+   filter, for example `src/Orders/OrderService.cs`.
+
+`--changed` selects files, not individual methods. The report includes every
+executable unit in each selected file, including unchanged methods, local
+functions, lambdas, and anonymous methods. Each `--test-project` runs that
+project's full test suite; test-level filtering is not supported. The tool does
+not automatically compare or retain baseline reports, so keep the baseline
+output if you want to compare the two runs.
+
 Project-aware discovery currently behaves as follows:
 
 - A `.csproj` uses its SDK default C# items and applies `Compile Include`,
@@ -173,8 +280,10 @@ Project-aware discovery currently behaves as follows:
   compile items.
 - `--skip-tests` is useful when selecting a production project because the
   current default test command runs from the selected root.
-- Test-project detection, complete MSBuild condition evaluation, and
-  configuration-driven filtering is supported through `.crap4csharp.json`.
+- `--test-project` selects projects to run for coverage; test projects are not
+  automatically removed from the analyzed source set.
+- `.crap4csharp.json` supports explicit include and exclude patterns, but project
+  discovery does not evaluate all MSBuild conditions.
 - Without `--project` or `--solution`, the tool falls back to recursive
   directory scanning and its existing directory-name exclusions.
 
@@ -269,9 +378,10 @@ The complexity calculation starts at `1` and counts these C# decision points:
 - `when` guards and exception filters.
 
 Relational, property, constant, and `not` patterns do not add an extra point;
-the containing branch is counted instead. Local functions and lambdas are not
-folded into the containing method. See [docs/complexity.md](docs/complexity.md)
-for the complete complexity contract and calibration examples.
+the containing branch is counted instead. Local functions, lambdas, and
+anonymous methods are reported as separate executable units rather than
+folded into their containing method. See [docs/complexity.md](docs/complexity.md)
+for the full naming, coverage-attribution, and complexity contract.
 
 Coverage is mapped from Cobertura line entries to the source-line range of each method. Build output under `bin` and `obj`, known test directories in fallback scanning, and generated `.g.cs` and `.designer.cs` files are excluded. Project compile items are respected as declared, so test-project filtering must currently be handled by selecting a production project or using a path filter.
 
@@ -280,7 +390,7 @@ Coverage is mapped from Cobertura line entries to the source-line range of each 
 | Code | Meaning |
 | ---: | --- |
 | `0` | Analysis completed and no method exceeded the threshold |
-| `1` | Invalid arguments, test failure, missing coverage, or another execution error |
+| `1` | Invalid arguments, test failure, missing required coverage in the default workflow, or another execution error |
 | `2` | At least one method exceeded the configured threshold |
 
 This makes the tool suitable for CI quality gates:
@@ -339,4 +449,3 @@ This makes each boundary independently testable and leaves room for additional
 coverage readers or test runners without changing the metric calculation.
 
 The score should be used to guide engineering attention: add tests around behavior that matters, then simplify methods whose branching makes them difficult to understand.
-

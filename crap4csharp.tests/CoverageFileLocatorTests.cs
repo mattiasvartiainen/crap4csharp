@@ -33,6 +33,27 @@ public class CoverageFileLocatorTests
         Assert.Throws<FileNotFoundException>(() =>
             CoverageFileLocator.FindFreshCoverageFile(fixture.Path, DateTime.UtcNow.AddMinutes(-1)));
     }
+
+    [Fact]
+    public void FindFreshCoverageFiles_ReturnsEveryFreshReport()
+    {
+        using var fixture = DirectoryFixture.Create();
+        var firstReport = Path.Combine(fixture.Path, "first", "coverage.cobertura.xml");
+        var secondReport = Path.Combine(fixture.Path, "second", "coverage.cobertura.xml");
+        Directory.CreateDirectory(Path.GetDirectoryName(firstReport)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(secondReport)!);
+        File.WriteAllText(firstReport, "first");
+        File.WriteAllText(secondReport, "second");
+        var startedAtUtc = DateTime.UtcNow;
+        File.SetLastWriteTimeUtc(firstReport, startedAtUtc.AddSeconds(1));
+        File.SetLastWriteTimeUtc(secondReport, startedAtUtc.AddSeconds(2));
+
+        var reports = CoverageFileLocator.FindFreshCoverageFiles(fixture.Path, startedAtUtc);
+
+        Assert.Equal(2, reports.Count);
+        Assert.Contains(firstReport, reports);
+        Assert.Contains(secondReport, reports);
+    }
 }
 
 internal sealed class DirectoryFixture : IDisposable

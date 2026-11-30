@@ -3,6 +3,7 @@ using Crap4CSharp;
 
 namespace Crap4CSharp.Tests;
 
+[Collection("Console Output")]
 public class CoverageAndReportingTests
 {
     [Fact]
