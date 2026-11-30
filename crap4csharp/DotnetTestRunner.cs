@@ -16,11 +16,13 @@ public interface ITestRunner
 public sealed class DotnetTestRunner(
     Func<ProcessStartInfo, CancellationToken, Task<int>>? processExecutor = null) : ITestRunner
 {
+    public const string DefaultTestCommand = "dotnet test --collect:\"XPlat Code Coverage\" --results-directory .crap4csharp-test-results";
+
     private readonly Func<ProcessStartInfo, CancellationToken, Task<int>> executeProcess = processExecutor ?? ExecuteProcessAsync;
 
     public async Task RunAsync(string root, string? command, CancellationToken cancellationToken = default)
     {
-        var testCommand = command ?? "dotnet test --collect:\"XPlat Code Coverage\" --results-directory .crap4csharp-test-results";
+        var testCommand = command ?? DefaultTestCommand;
         await Console.Error.WriteLineAsync($"> {testCommand}");
         var startInfo = new ProcessStartInfo
         {
@@ -60,7 +62,7 @@ public sealed class DotnetTestRunner(
             startInfo.ArgumentList.Add("--results-directory");
             startInfo.ArgumentList.Add(projectResultsDirectory);
 
-            await Console.Error.WriteLineAsync($"> dotnet test \"{projectPaths[index]}\" --collect \"XPlat Code Coverage\" --results-directory \"{projectResultsDirectory}\"");
+            await Console.Error.WriteLineAsync($"> {FormatProjectCommand(projectPaths[index], projectResultsDirectory)}");
             var exitCode = await executeProcess(startInfo, cancellationToken);
             if (exitCode != 0)
             {
@@ -68,6 +70,9 @@ public sealed class DotnetTestRunner(
             }
         }
     }
+
+    public static string FormatProjectCommand(string projectPath, string resultsDirectory) =>
+        $"dotnet test \"{projectPath}\" --collect \"XPlat Code Coverage\" --results-directory \"{resultsDirectory}\"";
 
     private static async Task<int> ExecuteProcessAsync(ProcessStartInfo startInfo, CancellationToken cancellationToken)
     {

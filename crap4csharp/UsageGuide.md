@@ -6,19 +6,20 @@ display this complete guide.
 
 ## Examples
 
-Analyze a whole solution as a baseline, running only the test project relevant
-to the code under review:
+Save a whole-solution baseline, running only the test project relevant to the
+code under review:
 
 ```bash
-crap4csharp --solution Company.sln \
+crap4csharp --solution Company.sln --update-baseline \
   --test-project tests/Orders.Tests/Orders.Tests.csproj
 ```
 
-After editing code, analyze changed files in the production project and collect
-fresh coverage from its relevant test project:
+After editing code, compare changed files in the production project with that
+baseline and collect fresh coverage from its relevant test project:
 
 ```bash
 crap4csharp --project src/Orders/Orders.csproj --changed \
+  --baseline .crap4csharp-baseline.json \
   --test-project tests/Orders.Tests/Orders.Tests.csproj
 ```
 
@@ -44,21 +45,78 @@ Calculate complexity without coverage:
 crap4csharp --project src/Orders/Orders.csproj --skip-tests
 ```
 
+Preview a changed-code run before executing its test project:
+
+```bash
+crap4csharp --project src/Orders/Orders.csproj --changed --plan \
+  --test-project tests/Orders.Tests/Orders.Tests.csproj
+```
+
+The preview lists executable units in the selected source files, the test
+scope, and the command that would run. It does not run tests, collect coverage,
+compare or update a baseline, or write report files. `--changed` selects whole
+files, and each selected test project currently runs its full suite without a
+test filter. It also warns that an actual test run clears the existing
+`.crap4csharp-test-results` directory first. Plan output is plain text,
+including when `--format json` is set.
+
 ## Baseline, edit, and rerun
 
 1. Start with a clean Git working tree, or note any existing changes you do not
    want included. `--changed` selects all staged and unstaged tracked changes
    and untracked, non-ignored C# files; it is not limited to changes since the
    previous analysis.
-2. Run a baseline over the solution without `--changed`. Select the test
-   project or projects that cover the code you plan to change. Keep the report
-   output if you want to compare it with the next run.
-3. Edit and save the method or methods.
-4. Rerun with `--changed`, selecting the production project and the same
-   relevant test project or projects. Add a positional path filter if you want
-   to restrict analysis to a particular source file.
+2. Save a baseline over the solution without `--changed`. Select the test
+   project or projects that cover the code you plan to change:
 
-The tool does not automatically retain or compare baseline reports.
+   ```bash
+   crap4csharp --solution Company.sln --update-baseline \
+     --test-project tests/Orders.Tests/Orders.Tests.csproj
+   ```
+
+   By default this writes `.crap4csharp-baseline.json` in the current directory.
+   Use `--baseline <file>` to choose a different snapshot path. Commit the file
+   if it should be shared with teammates or CI.
+3. Edit and save the method or methods.
+4. Rerun with `--changed`, the same relevant test project or projects, and the
+   saved baseline:
+
+   ```bash
+   crap4csharp --project src/Orders/Orders.csproj --changed --plan \
+     --baseline .crap4csharp-baseline.json \
+     --test-project tests/Orders.Tests/Orders.Tests.csproj
+
+   crap4csharp --project src/Orders/Orders.csproj --changed \
+     --baseline .crap4csharp-baseline.json \
+     --test-project tests/Orders.Tests/Orders.Tests.csproj
+   ```
+
+   Add a positional path filter if you want to restrict analysis to a particular
+   source file.
+
+The baseline comparison reports regressions to stderr, preserving JSON output on
+stdout. A new executable unit fails only if its score exceeds `--threshold`;
+an existing unit fails if its score increases. Pre-existing high scores that do
+not increase are allowed. Unknown coverage is not treated as zero and is not
+compared numerically. Without `--baseline`, the regular threshold check applies
+to every analyzed unit.
+
+Removed units are not reported as regressions; comparison only evaluates units
+present in the current analysis scope.
+
+Saving a baseline records the current report without applying the threshold
+gate, so existing high scores can become the accepted starting point.
+
+Paths are stored relative to the Git repository root when the analyzed source
+is inside a repository, so a baseline captured from a solution can be compared
+with a later run rooted at one of its production projects. Outside Git, paths
+are relative to the analysis root.
+
+Use `--baseline <file> --update-baseline` to replace a custom snapshot, or run
+`--update-baseline` alone to replace the default snapshot. Do not use
+`--update-baseline` with `--changed`: that would overwrite the full snapshot with
+only the changed-file results.
+
 
 ## What gets selected
 
@@ -68,6 +126,9 @@ The tool does not automatically retain or compare baseline reports.
 - `--test-project` runs the full test suite in each selected test project to
   collect fresh Cobertura coverage. Repeat the option to run multiple projects.
   Test-level filtering is not supported.
+- `--plan` previews the executable units in the selected source files and the
+  test command(s) that would run. It is read-only; baseline comparison and
+  report generation are skipped.
 - Selecting test projects controls which tests run for coverage; it does not
   change which production source is analyzed. Use `--project` to restrict
   source analysis to a production project.

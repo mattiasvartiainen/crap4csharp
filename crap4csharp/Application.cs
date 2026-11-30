@@ -44,6 +44,16 @@ public static class CrapApplication
                 files = new ChangedSourceSelector().Select(files, changedFiles);
             }
 
+            files ??= FindSourceFiles(root, options, configuration);
+            if (options.PreviewPlan)
+            {
+                WritePlan(root, files, testProjects, options);
+                return 0;
+            }
+
+            var baselineSnapshot = options.BaselinePath is not null && !options.UpdateBaseline
+                ? BaselineComparisonService.Read(BaselineComparisonService.ResolvePath(options.BaselinePath, currentDirectory))
+                : null;
             var coveragePath = options.CoveragePath;
             IReadOnlyList<string> generatedCoveragePaths = [];
             if (coveragePath is null && !options.SkipTests)
@@ -65,8 +75,6 @@ public static class CrapApplication
                 }
             }
 
-            files ??= FindSourceFiles(root, options, configuration);
-
             var coverageReader = new CoberturaCoverageReader();
             var coverage = coveragePath is not null
                 ? coverageReader.Read(Path.GetFullPath(coveragePath), root)
@@ -74,6 +82,19 @@ public static class CrapApplication
                     ? coverageReader.Read(generatedCoveragePaths, root)
                     : null;
             var metrics = new CSharpAnalyzer().Analyze(files, coverage);
+            BaselineComparison? baselineComparison = null;
+            if (options.UpdateBaseline)
+            {
+                var baselinePath = BaselineComparisonService.ResolvePath(options.BaselinePath, currentDirectory);
+                BaselineComparisonService.Write(baselinePath, metrics, root);
+                await Console.Error.WriteLineAsync($"Baseline updated: {baselinePath} ({metrics.Count} executable unit(s)).");
+            }
+            else if (options.BaselinePath is not null)
+            {
+                baselineComparison = BaselineComparisonService.Compare(metrics, root, baselineSnapshot!, options.Threshold);
+                BaselineReportWriter.Write(baselineComparison, options.Threshold, Console.Error);
+            }
+
             if (options.Format == OutputFormat.Json)
             {
                 ReportWriter.WriteJson(metrics);
@@ -81,6 +102,22 @@ public static class CrapApplication
             else
             {
                 ReportWriter.WriteTable(metrics);
+            }
+
+            if (baselineComparison is not null)
+            {
+                if (baselineComparison.Regressions.Count > 0)
+                {
+                    await Console.Error.WriteLineAsync($"{baselineComparison.Regressions.Count} baseline regression(s) detected.");
+                    return 2;
+                }
+
+                return 0;
+            }
+
+            if (options.UpdateBaseline)
+            {
+                return 0;
             }
 
             var offenders = metrics.Where(metric => metric.CrapScore is { } score && score > options.Threshold).ToArray();
@@ -143,6 +180,70 @@ public static class CrapApplication
         return resolvedPaths;
     }
 
+    private static void WritePlan(string root, IReadOnlyList<string> files, IReadOnlyList<string> testProjects, Options options)
+    {
+        Console.WriteLine("Execution plan (preview only)");
+        Console.WriteLine($"Analysis root: {root}");
+        Console.WriteLine($"Source files: {files.Count}");
+        foreach (var file in files)
+        {
+            Console.WriteLine($"  {Path.GetRelativePath(root, file)}");
+        }
+
+        var metrics = new CSharpAnalyzer().Analyze(files, coverage: null);
+        Console.WriteLine($"Executable units in selected files: {metrics.Count}");
+        foreach (var metric in metrics)
+        {
+            Console.WriteLine($"  {Path.GetRelativePath(root, metric.File)}:{metric.Line} {metric.Method} (CC={metric.Complexity})");
+        }
+
+        var runsTests = options.CoveragePath is null && !options.SkipTests;
+        if (runsTests)
+        {
+            Console.WriteLine($"Results cleanup: an existing {Path.Combine(root, CoverageFileLocator.DefaultResultsDirectoryName)} directory will be deleted before the test run.");
+        }
+
+        if (options.CoveragePath is not null)
+        {
+            Console.WriteLine($"Tests: not run; use Cobertura report {Path.GetFullPath(options.CoveragePath)}");
+        }
+        else if (options.SkipTests)
+        {
+            Console.WriteLine("Tests: skipped (--skip-tests); coverage and CRAP scores will be N/A without --coverage.");
+        }
+        else if (testProjects.Count > 0)
+        {
+            Console.WriteLine($"Tests: full test suite in {testProjects.Count} selected project(s); no test filter is applied.");
+            var resultsDirectory = Path.Combine(root, CoverageFileLocator.DefaultResultsDirectoryName);
+            for (var index = 0; index < testProjects.Count; index++)
+            {
+                var projectResultsDirectory = Path.Combine(resultsDirectory, $"project-{index + 1:D3}");
+                Console.WriteLine($"  {DotnetTestRunner.FormatProjectCommand(testProjects[index], projectResultsDirectory)}");
+            }
+        }
+        else if (options.TestCommand is not null)
+        {
+            Console.WriteLine($"Tests: custom command from {root}");
+            Console.WriteLine($"  {options.TestCommand}");
+        }
+        else
+        {
+            Console.WriteLine($"Tests: default command from {root}; it may run all tests found at that root.");
+            Console.WriteLine($"  {DotnetTestRunner.DefaultTestCommand}");
+        }
+
+        if (options.BaselinePath is not null)
+        {
+            Console.WriteLine($"Baseline comparison: not performed in preview ({options.BaselinePath}).");
+        }
+
+        Console.WriteLine("No tests were run, no coverage was collected, no CRAP scores were calculated, and no baseline or report files were written by this preview.");
+        if (options.ChangedOnly)
+        {
+            Console.WriteLine("Note: --changed selects whole source files, not only edited methods or lines.");
+        }
+    }
+
     private static void PrintHelp()
     {
         Console.WriteLine("Usage: crap4csharp [paths] [options]");
@@ -156,9 +257,12 @@ public static class CrapApplication
         Console.WriteLine("  --coverage <file>       Use an existing Cobertura XML report");
         Console.WriteLine("  --changed               Analyze changed C# files in the current Git worktree");
         Console.WriteLine("  --test-project <file>   Run this test project for coverage (repeatable)");
+        Console.WriteLine("  --plan                  Preview selected source units and test commands without running them");
         Console.WriteLine("  --skip-tests            Do not run dotnet test; coverage is optional");
         Console.WriteLine("  --test-command <value>  Run a custom test command before analysis");
         Console.WriteLine("  --threshold <number>    Fail if any score exceeds this value (default: 30)");
+        Console.WriteLine("  --baseline <file>       Compare results with a saved baseline");
+        Console.WriteLine("  --update-baseline       Save results (default: .crap4csharp-baseline.json)");
         Console.WriteLine("  --format <table|json>   Select report format (default: table)");
         Console.WriteLine("  --examples              Show common command examples");
         Console.WriteLine("  --guide                 Show the full workflow and limitations");
@@ -175,9 +279,12 @@ public static class CrapApplication
         public string? ConfigPath { get; private set; }
         public bool SkipTests { get; private set; }
         public bool ChangedOnly { get; private set; }
+        public bool PreviewPlan { get; private set; }
         public bool ShowExamples { get; private set; }
         public bool ShowGuide { get; private set; }
         public string? TestCommand { get; private set; }
+        public string? BaselinePath { get; private set; }
+        public bool UpdateBaseline { get; private set; }
         public double Threshold { get; private set; } = 30;
         public OutputFormat Format { get; private set; } = OutputFormat.Table;
         public bool ShowHelp { get; private set; }
@@ -200,6 +307,9 @@ public static class CrapApplication
                         break;
                     case "--changed":
                         options.ChangedOnly = true;
+                        break;
+                    case "--plan":
+                        options.PreviewPlan = true;
                         break;
                     case "--examples":
                         options.ShowExamples = true;
@@ -224,6 +334,12 @@ public static class CrapApplication
                         break;
                     case "--test-project":
                         options.TestProjects.Add(NextValue(args, ref index, "--test-project"));
+                        break;
+                    case "--baseline":
+                        options.BaselinePath = NextValue(args, ref index, "--baseline");
+                        break;
+                    case "--update-baseline":
+                        options.UpdateBaseline = true;
                         break;
                     case "--threshold":
                         if (!double.TryParse(NextValue(args, ref index, "--threshold"), NumberStyles.Float, CultureInfo.InvariantCulture, out var threshold) || threshold < 0)
@@ -268,6 +384,16 @@ public static class CrapApplication
             if (options.TestProjects.Count > 0 && options.CoveragePath is not null)
             {
                 throw new ArgumentException("--test-project cannot be used with --coverage.");
+            }
+
+            if (options.UpdateBaseline && options.ChangedOnly)
+            {
+                throw new ArgumentException("--update-baseline cannot be used with --changed because it would replace the baseline with partial results.");
+            }
+
+            if (options.UpdateBaseline && options.PreviewPlan)
+            {
+                throw new ArgumentException("--update-baseline cannot be used with --plan because preview mode does not write baselines.");
             }
 
             return options;

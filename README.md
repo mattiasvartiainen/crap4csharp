@@ -81,7 +81,7 @@ Build and install the local package during development:
 dotnet pack crap4csharp/crap4csharp.csproj --configuration Release
 dotnet tool install --global \
   --add-source crap4csharp/nupkg \
-  crap4csharp --version 0.2.0
+  crap4csharp --version 0.3.3
 ```
 
 After installation, run the tool from any directory:
@@ -97,7 +97,7 @@ tool with:
 ```bash
 dotnet tool update --global \
   --add-source crap4csharp/nupkg \
-  crap4csharp --version 0.2.0
+  crap4csharp --version 0.3.3
 ```
 
 ### Install as a repository-local tool
@@ -110,7 +110,7 @@ dotnet new tool-manifest
 dotnet pack crap4csharp/crap4csharp.csproj --configuration Release
 dotnet tool install \
   --add-source crap4csharp/nupkg \
-  crap4csharp --version 0.2.0
+  crap4csharp --version 0.3.3
 ```
 
 Run the local installation with:
@@ -195,6 +195,9 @@ rerun workflow. Both are bundled with the tool and work from any directory.
 --coverage <file>       Use an existing Cobertura XML report
 --changed               Analyze changed C# files in the Git worktree
 --test-project <file>    Run a selected test project for coverage (repeatable)
+--plan                  Preview selected source units and test commands without running them
+--baseline <file>        Compare results with a saved baseline
+--update-baseline        Save results to a baseline snapshot
 --skip-tests            Do not run dotnet test; coverage is optional
 --test-command <value>  Run a custom test command before analysis
 --threshold <number>    Fail if any score exceeds this value (default: 30)
@@ -238,6 +241,22 @@ root-level `dotnet test` behavior is unchanged. Test-project selection does not
 change which source projects are analyzed. It cannot be combined with
 `--skip-tests`, `--coverage`, or `--test-command`.
 
+Add `--plan` to preview the selected source units, test scope, and exact test
+commands without running tests, collecting coverage, or writing reports/baselines.
+For example:
+
+```bash
+crap4csharp --project src/Orders/Orders.csproj --changed --plan \
+  --test-project tests/Orders.Tests/Orders.Tests.csproj
+```
+
+The preview lists every executable unit in each selected file; `--changed` is
+file-based, not line- or method-based. Selected test projects still run their
+full suites (no test filter is applied). `--plan` is plain-text output even when
+`--format json` is supplied. It also warns that a real test run deletes the
+existing `.crap4csharp-test-results` directory first. It does not compare a
+baseline or perform an update.
+
 ### Baseline, edit, and rerun workflow
 
 To compare a full baseline with a focused rerun after editing code:
@@ -245,20 +264,22 @@ To compare a full baseline with a focused rerun after editing code:
 1. Start with a clean Git working tree, or account for any existing changes:
    `--changed` includes all staged and unstaged tracked changes and untracked,
    non-ignored C# files; it does not track changes since the previous analysis.
-2. Run a baseline over the solution, selecting the test project or projects
-   that cover the code you plan to change:
+2. Save a baseline over the solution, selecting the test project or projects
+   that cover the code you plan to change. The default file is
+   `.crap4csharp-baseline.json`; add `--baseline <file>` to choose another path:
 
    ```bash
-   crap4csharp --solution Company.sln \
+   crap4csharp --solution Company.sln --update-baseline \
      --test-project tests/Orders.Tests/Orders.Tests.csproj
    ```
 
 3. Edit and save the method or methods.
-4. Rerun against the production project with `--changed` and the same relevant
-   test project or projects:
+4. Rerun against the production project with `--changed`, the saved baseline,
+   and the same relevant test project or projects:
 
    ```bash
    crap4csharp --project src/Orders/Orders.csproj --changed \
+     --baseline .crap4csharp-baseline.json \
      --test-project tests/Orders.Tests/Orders.Tests.csproj
    ```
 
@@ -267,10 +288,25 @@ To compare a full baseline with a focused rerun after editing code:
 
 `--changed` selects files, not individual methods. The report includes every
 executable unit in each selected file, including unchanged methods, local
-functions, lambdas, and anonymous methods. Each `--test-project` runs that
-project's full test suite; test-level filtering is not supported. The tool does
-not automatically compare or retain baseline reports, so keep the baseline
-output if you want to compare the two runs.
+functions, lambdas, and anonymous methods. Baseline comparison matches units by
+repository-relative source path (or analysis-root-relative path outside Git)
+and executable name, pairing duplicate names by nearest source line. This keeps
+solution baselines comparable with later runs rooted at a production project.
+A newly analyzed unit is a regression only when its score exceeds
+`--threshold`; a matched unit is a regression when its score increases.
+Unchanged existing high scores do not fail a baseline comparison. Without
+`--baseline`, the existing threshold check still applies to every analyzed unit.
+Unknown scores are not treated as zero and cannot be compared numerically.
+
+Updating a baseline records the current report without applying the threshold
+gate, allowing existing high scores to become accepted starting points.
+The comparison summary is written to stderr so `--format json` remains valid
+JSON on stdout. `--update-baseline` replaces the snapshot with the current
+analysis; do not combine it with `--changed`, because that would save only a
+partial analysis. To update a custom snapshot, combine `--baseline <file>` with
+`--update-baseline`. Commit the baseline file if it should be shared in CI.
+Each `--test-project` runs that project's full test suite; test-level filtering
+is not supported.
 
 Project-aware discovery currently behaves as follows:
 

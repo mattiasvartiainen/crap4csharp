@@ -8,7 +8,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>crap4csharp</ToolCommandName>
     <PackageId>crap4csharp</PackageId>
-    <Version>0.2.0</Version>
+    <Version>0.3.3</Version>
     <Description>CRAP score analysis for C# methods.</Description>
     <PackageTags>dotnet-tool;code-coverage;cyclomatic-complexity;crap</PackageTags>
     <PackageOutputPath>$(MSBuildProjectDirectory)/nupkg</PackageOutputPath>

@@ -130,25 +130,24 @@ A SARIF result could identify the method location and include:
 - Risk classification.
 - Suggested action.
 
-### 11. Add baseline and changed-code analysis
+### 11. Baseline and changed-code analysis
 
-A project may contain existing high scores that cannot be fixed immediately. A baseline allows teams to prevent new risk without requiring an immediate cleanup of the whole repository.
+A project may contain existing high scores that cannot be fixed immediately. The CLI now supports versioned JSON snapshots and comparison runs, allowing teams to prevent new risk without requiring an immediate cleanup of the whole repository.
 
-Changed-file selection is available through `--changed`: it intersects changed C# files with the selected project or solution and existing path/configuration filters. Baseline comparison remains future work so teams can distinguish newly introduced risk from existing high scores.
+Save the current analysis with `--update-baseline` (default file: `.crap4csharp-baseline.json`) and compare a later run with `--baseline <file>`. Changed-file selection through `--changed` can be combined with a saved baseline to focus the comparison on edited files.
 
-Possible commands:
+The current regression policy is:
 
-```bash
-crap4csharp --baseline .crap4csharp-baseline.json
-crap4csharp --update-baseline
-```
+- A new executable unit is a regression when its score exceeds `--threshold`.
+- A matched executable unit is a regression when its CRAP score increases.
+- Existing high scores that do not increase are allowed in baseline mode.
+- Saving a baseline records existing results without applying the threshold gate.
+- Missing coverage remains unknown and is not compared as zero.
+- Baselines use repository-relative source paths in Git worktrees (analysis-root-relative otherwise) and executable names; duplicate names are paired by nearest line.
+- `--update-baseline` cannot be combined with `--changed`, preventing a partial run from replacing a full snapshot.
+- Removed units are not reported as regressions; comparison only evaluates units in the current analysis scope.
 
-Useful policies include:
-
-- Fail only for new methods exceeding the threshold.
-- Fail when an existing method's score increases.
-- Fail when coverage decreases for a high-complexity method.
-- Report the top ten regressions.
+Future refinements could improve identity across method renames or major code movement and add structured baseline-diff output.
 
 ### 12. Make thresholds configurable by risk category
 
@@ -255,14 +254,18 @@ crap4csharp --verbose
 
 Useful diagnostics include:
 
-- Selected source files.
-- Test command and exit code.
+- Test command and exit code after execution.
 - Coverage report selected.
 - Coverage files that were considered.
 - Unmatched coverage paths.
 - Methods that could not be parsed.
 - Number of methods analyzed.
 - Time spent in each phase.
+
+The `--plan` preview now shows selected files and executable units, test scope,
+the test command, and the results-directory cleanup before execution. It does
+not provide runtime diagnostics such as the resulting exit code or coverage
+mapping details.
 
 Diagnostics should go to stderr so JSON stdout remains machine-readable.
 
@@ -280,7 +283,6 @@ Diagnostics should go to stderr so JSON stdout remains machine-readable.
 1. Add configuration-file support.
 2. Add `--top`, `--min-score`, and relative-path output.
 3. Add SARIF and Markdown reports.
-4. Add baseline comparison for changed methods.
 5. Add more coverage format adapters.
 
 ### Long term

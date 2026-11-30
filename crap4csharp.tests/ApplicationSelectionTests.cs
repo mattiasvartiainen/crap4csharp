@@ -67,6 +67,37 @@ public class ApplicationSelectionTests
     }
 
     [Fact]
+    public async Task RunAsync_PlanShowsChangedUnitsAndTestCommandWithoutRunningTestsOrCreatingResults()
+    {
+        using var fixture = GitRepositoryFixture.Create();
+        var analysisProject = CreateProject(fixture.Path, "Application.csproj");
+        var testProject = CreateProject(fixture.Path, "Selected.Tests.csproj");
+        var sourceFile = Path.Combine(fixture.Path, "Source.cs");
+        File.WriteAllText(sourceFile, "public class Source { public void Work() { } }");
+        await InitializeGitRepositoryAsync(fixture.Path);
+        File.WriteAllText(sourceFile, "public class Source { public void Work() { if (true) { } } }");
+        var runner = new RecordingTestRunner();
+
+        var result = await RunWithCapturedConsoleAndReturnOutputAsync(
+            ["--project", analysisProject, "--changed", "--test-project", testProject, "--plan"],
+            runner);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("Execution plan (preview only)", result.Output);
+        Assert.Contains("Source files: 1", result.Output);
+        Assert.Contains($"  {Path.GetRelativePath(fixture.Path, sourceFile)}", result.Output);
+        Assert.Contains("Source.cs:", result.Output);
+        Assert.Contains("Work", result.Output);
+        Assert.Contains("full test suite in 1 selected project(s); no test filter is applied", result.Output);
+        Assert.Contains(DotnetTestRunner.FormatProjectCommand(testProject, Path.Combine(fixture.Path, ".crap4csharp-test-results", "project-001")), result.Output);
+        Assert.Contains("No tests were run", result.Output);
+        Assert.Contains("Results cleanup:", result.Output);
+        Assert.Empty(runner.SelectedProjects);
+        Assert.Equal(0, runner.DefaultRunCount);
+        Assert.False(Directory.Exists(Path.Combine(fixture.Path, ".crap4csharp-test-results")));
+    }
+
+    [Fact]
     public async Task RunAsync_WithNoChangedSourcesFailsBeforeRunningTests()
     {
         using var fixture = GitRepositoryFixture.Create();
@@ -143,6 +174,7 @@ public class ApplicationSelectionTests
             Assert.Equal(0, exitCode);
             Assert.Contains("--changed", output.ToString());
             Assert.Contains("--test-project <file>", output.ToString());
+            Assert.Contains("--plan", output.ToString());
         }
         finally
         {
